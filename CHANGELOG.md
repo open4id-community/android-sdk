@@ -11,6 +11,14 @@ Coordinates: `com.open4id:open4id-sdk` on Maven Central.
 - Player API request bodies consistently include the existing `device_id`
   attribution field.
 
+## 1.0.3 (2026-11-29)
+
+- **Play Billing purchase-state fix**: the built-in Play store's state
+  constants now match Google Play Billing (`PURCHASED = 1`, `PENDING = 2`).
+  Previously they were reversed, so a completed purchase was reported as
+  `pending` and never verified, while a genuinely pending purchase could be
+  verified. Unknown states now fail closed instead of being verified.
+
 ## 1.1.0 (unreleased)
 
 - **Publisher events**: `trackEvent(name)` / `trackEvent(name, value)` sends

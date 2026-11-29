@@ -28,7 +28,7 @@ Published to Maven Central as `com.open4id:open4id-sdk` ([changelog](CHANGELOG.m
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-sdk:1.0.2'
+    implementation 'com.open4id:open4id-sdk:1.0.3'
 }
 ```
 
