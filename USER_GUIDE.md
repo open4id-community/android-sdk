@@ -4,7 +4,7 @@ The Open4ID Android SDK provides a Java client and optional login UI for
 player authentication, account management, Play Billing, and entitlements.
 This guide covers integration in an Android app. For complete method signatures
 and advanced examples, see the [Android SDK reference](README.md) and the
-[minimal examples](examples/).
+[minimal examples](../../examples/README.md).
 
 ## Contents
 
@@ -30,7 +30,7 @@ Add the published SDK to your app's Gradle dependencies:
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-sdk:1.0.3'
+    implementation 'com.open4id:open4id-sdk:1.1.0'
 }
 ```
 
@@ -85,7 +85,7 @@ Forward incoming social callback intents to the same client:
 
 Also handle a callback delivered in the initial activity intent when relevant.
 For a complete host implementation, see
-[`android-sdk-minimal-ui`](examples/android-sdk-minimal-ui/).
+[`android-sdk-minimal-ui`](../../examples/android-sdk-minimal-ui).
 
 ## Configure and start
 
@@ -162,7 +162,7 @@ import com.open4id.sdk.ui.Open4IDAuthView;
 Open4IDAuthView login = new Open4IDAuthView(this);
 login.setAuthClient(client);
 login.setBootstrap(client.getBootstrap());
-login.setLocale("en"); // English or Vietnamese ("vi")
+login.setLocale("en"); // en (default), fr, tr, ja, ko; others fall back to en
 login.addAuthListener(new Open4IDAuthView.AuthListener() {
     @Override public void onSignedIn(String provider) { /* show the game */ }
     @Override public void onSignedOut() { /* show sign-in */ }
@@ -176,7 +176,7 @@ actions from the bootstrap configuration. `guest_enabled` controls the
 capability; `guest_button_visible` controls its presentation. The SDK also
 offers `Open4IDLoginDialog` for modal presentation; see the
 [login view reference](README.md#login-view-comopen4idsdkui) and
-[`android-sdk-minimal-ui`](examples/android-sdk-minimal-ui/).
+[`android-sdk-minimal-ui`](../../examples/android-sdk-minimal-ui).
 
 ## Social sign-in
 

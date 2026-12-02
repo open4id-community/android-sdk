@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
 
         appId = field(root, "app_4a17c6406abaefdf0d9a705e7175b37c");
         environment = field(root, "development");
-        publicKey = field(root, "sdk_pk_24cf6cc954d16591812fd1b9953ef053f5133b13f7cec9ae");
+        publicKey = field(root, "sdk_pk_1c91d1ee8bcf04e9226c09f291bd18c21ceeaa6f61b34203");
         endpoint = field(root, "https://id.open4id.com/api");
         redirectUri = field(root, "com.open4id.example.android://open4id/callback");
 

@@ -3,13 +3,12 @@
 All notable changes to the Open4ID Android SDK are documented here.
 Coordinates: `com.open4id:open4id-sdk` on Maven Central.
 
-## 1.0.2 (2026-11-21)
+## 1.1.0 (2026-12-02)
 
-- **Guest identity continuity**: guest authorization requests now carry the
-  persisted SDK installation identifier so repeated guest sign-in on the same
-  installation preserves the guest identity.
-- Player API request bodies consistently include the existing `device_id`
-  attribution field.
+- **UI locales**: the login dialog and auth view ship `fr`, `tr`, `ja`, and
+  `ko` message tables next to `en` (default) and the undocumented `vi`.
+  `setLocale("fr" | "tr" | "ja" | "ko")`; unknown tags fall back to English.
+  `UiMessages` key parity is enforced by the test suite.
 
 ## 1.0.3 (2026-11-29)
 
@@ -18,9 +17,6 @@ Coordinates: `com.open4id:open4id-sdk` on Maven Central.
   Previously they were reversed, so a completed purchase was reported as
   `pending` and never verified, while a genuinely pending purchase could be
   verified. Unknown states now fail closed instead of being verified.
-
-## 1.1.0 (unreleased)
-
 - **Publisher events**: `trackEvent(name)` / `trackEvent(name, value)` sends
   `POST /client/events`, the explicit counterpart of the automatic
   `appOpen()` ping. Events are batched (20 events or 10 s), retried on
@@ -34,6 +30,14 @@ Coordinates: `com.open4id:open4id-sdk` on Maven Central.
   can inflate counts.
 - The app version (`versionName`) is now resolved once per process instead of
   on every app-open/event payload.
+
+## 1.0.2 (2026-11-21)
+
+- **Guest identity continuity**: guest authorization requests now carry the
+  persisted SDK installation identifier so repeated guest sign-in on the same
+  installation preserves the guest identity.
+- Player API request bodies consistently include the existing `device_id`
+  attribution field.
 
 ## 1.0.0 (2026-11-15)
 

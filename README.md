@@ -12,6 +12,12 @@ For a step-by-step integration walkthrough, see the [User Guide](USER_GUIDE.md).
 - compileSdk 36
 - Java 11+
 
+The published AAR records `minCompileSdk 36`, so a host app must compile
+against API 36 or newer. The Gradle/AGP versions used to build this repository
+(Gradle 9.6.0 for AGP 9.4.1) are not imposed on consumers; the AAR declares
+`minAndroidGradlePluginVersion 1.0.0`, so any AGP that supports `compileSdk 36`
+works.
+
 ## Dependencies
 
 | Dependency | Purpose |
@@ -28,7 +34,7 @@ Published to Maven Central as `com.open4id:open4id-sdk` ([changelog](CHANGELOG.m
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-sdk:1.0.3'
+    implementation 'com.open4id:open4id-sdk:1.1.0'
 }
 ```
 
@@ -293,7 +299,7 @@ your listener with `removeAuthListener` when done.
 ```java
 login.setMode(AuthLayout.Mode.SIGN_UP); // sign-in (default) | sign-up |
     // forgot-password | link-email | delete-account
-login.setLocale("en");                  // en default, vi built in
+login.setLocale("en");                  // en default; fr, tr, ja, ko supported
 login.setAppName("My Game");            // default: bootstrap displayName
 ```
 
@@ -998,13 +1004,15 @@ need checked-exception plumbing:
 ## Testing
 
 Run from `sdks/android/` (no Gradle wrapper is checked in; use the
-system `gradle`):
+system `gradle`). Building this repository requires **Gradle 9.6.0+** and
+**JDK 17+** because AGP 9.4.1 is applied here; consumers of the published
+AAR are not affected (see [Requirements](#requirements)):
 
 ```bash
 gradle :open4id-sdk:testDebugUnitTest
 ```
 
-- 123 JVM unit tests covering validation, error mapping, PKCE, flows, callback URI derivation, payments (catalog including consumables, proof wire shape, consumable receipts and ledger purchases, restore bounds/conflict counts, the registered proof source for stored-session and reinstall restores, guest auto sign-in, snapshot lifecycle, error mapping), and the login-view strings/layout/brand/error mapping (2 live-gated tests skipped without device credentials)
+- 206 JVM unit tests covering validation, error mapping, PKCE, flows, callback URI derivation, payments (catalog including consumables, proof wire shape, consumable receipts and ledger purchases, restore bounds/conflict counts, the registered proof source for stored-session and reinstall restores, guest auto sign-in, snapshot lifecycle, error mapping), and the login-view strings/layout/brand/error mapping (2 live-gated tests skipped without device credentials)
 - Mocked `HttpTransport` for deterministic wire testing (the view itself needs a device; its logic is covered by the pure-`ui` tests)
 - Instrumented tests (`ManualLoginLiveTest`) skipped by default; run with device/emulator and live Core API:
 
