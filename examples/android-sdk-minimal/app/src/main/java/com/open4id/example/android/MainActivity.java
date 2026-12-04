@@ -125,6 +125,21 @@ public class MainActivity extends Activity {
         // visible on the main screen without opening the payments screen.
         entitlementsListener = client.entitlements().onChanged(snapshot ->
                 runOnUiThread(() -> appendLog(describePaidState(snapshot))));
+        // App-open analytics: one fire-and-forget cold-start ping per
+        // launch feeds the dashboard's opens/devices (the same automatic
+        // tracking the full sample smoke-tests). It never fails and never
+        // blocks — an uninitialized client and every error resolve
+        // normally — so the startup path stays untouched. Configure first:
+        // the ping is authorized by the public SDK key exactly like
+        // bootstrap, and configure() also replays buffered publisher
+        // events from a previous process.
+        try {
+            configureClient();
+            client.appOpen();
+            appendLog("appOpen ping sent (fire-and-forget)");
+        } catch (RuntimeException e) {
+            appendLog("appOpen ping skipped: " + e.getMessage());
+        }
     }
 
     /**

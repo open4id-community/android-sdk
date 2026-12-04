@@ -2,9 +2,10 @@
 
 The smallest possible published-SDK integration: one activity driving
 the headless `Open4IDAuthClient` directly — no login view, no social
-flows, no build tricks. It exercises bootstrap, email
-register/sign-in, guest sign-in, session refresh, sign-out, and the
-payments surface against the local dev Core API.
+flows, no build tricks. It exercises the launch `appOpen()` analytics
+ping, bootstrap, email register/sign-in, guest sign-in, session
+refresh, sign-out, and the payments surface against the local dev Core
+API.
 
 It needs the published SDK (`com.open4id:open4id-sdk:1.1.0` from Maven
 Central, pinned in `app/build.gradle`) — Play Billing 9.x ships inside the
@@ -92,6 +93,11 @@ doubles as a manual payment harness.
 
 ## Notes
 
+- `appOpen()` fires once per launch in `onCreate` — a fire-and-forget
+  cold-start ping (never fails, never blocks the startup path) that
+  feeds the dashboard's opens/devices with the locally minted
+  installation id (`open4id_device` SharedPreferences). Returning from
+  the background does not ping: one launch is one open.
 - Sessions live in SDK instance memory only and vanish on process
   death; pass a `SessionStore` to `setSessionStore()` to persist.
 - The activity registers `client.onAuthStateChanged(...)` so the main app
