@@ -130,6 +130,21 @@ public class MainActivity extends Activity {
                         android.widget.Toast.LENGTH_LONG).show();
             }
         });
+        // App-open analytics: one fire-and-forget cold-start ping per
+        // launch feeds the dashboard's opens/devices. It never fails and
+        // never blocks — an uninitialized client and every error resolve
+        // normally — so the startup path stays untouched. Configure first:
+        // the ping is authorized by the public SDK key exactly like
+        // bootstrap. No log console here, so the outcome goes to logcat.
+        try {
+            client.configure(text(appId), text(environment), text(publicKey),
+                    text(endpoint), text(redirectUri), null,
+                    getPackageName());
+            client.appOpen();
+            android.util.Log.i("Open4ID", "appOpen ping sent (fire-and-forget)");
+        } catch (RuntimeException e) {
+            android.util.Log.w("Open4ID", "appOpen ping skipped: " + e.getMessage());
+        }
     }
 
     /**

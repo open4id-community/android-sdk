@@ -100,6 +100,12 @@ deletion) from any source — headless calls or the login UI/dialog.
 
 ## Notes
 
+- `appOpen()` fires once per launch in `onCreate` — a fire-and-forget
+  cold-start ping (never fails, never blocks the startup path) that
+  feeds the dashboard's opens/devices with the locally minted
+  installation id. The outcome goes to logcat (tag `Open4ID`); the
+  screen stays silent. Returning from the background does not ping:
+  one launch is one open.
 - The login UI screen is a view swap, not a new activity: the on-screen
   **Back** button and the system back gesture both return to the config
   screen (a `fitsSystemWindows` guard keeps the Back button below the
