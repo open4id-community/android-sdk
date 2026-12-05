@@ -3,6 +3,27 @@
 All notable changes to the Open4ID Android SDK are documented here.
 Coordinates: `com.open4id:open4id-sdk` on Maven Central.
 
+## 1.1.2 (2026-12-05)
+
+- **Publisher receipts no longer carry Core API telemetry**: the
+  `server_callback` login receipt is the only request to a publisher-defined
+  URL. It now omits `X-Open4ID-SDK-Version` and `X-Open4ID-Api-Version`,
+  matching iOS and JavaScript; Core API requests still send both. No API
+  change.
+
+## 1.1.1 (2026-12-05)
+
+- **Installation registration on bootstrap**: `bootstrap()` now sends the
+  locally minted `device_id`, so the publisher dashboard counts a new
+  installation even when the host never calls `appOpen()`. The Core API
+  registers the id in `app_devices` without touching open counters or player
+  attribution; an older server rejects the unknown field, so this release
+  requires a Core API that accepts it.
+- **Version telemetry**: every Core API request now carries
+  `X-Open4ID-SDK-Version` (`1.1.1`) and `X-Open4ID-Api-Version`; the server
+  stores the SDK version as `last_sdk_version` and never uses it for
+  validation or authorization.
+
 ## 1.1.0 (2026-12-02)
 
 - **UI locales**: the login dialog and auth view ship `fr`, `tr`, `ja`, and

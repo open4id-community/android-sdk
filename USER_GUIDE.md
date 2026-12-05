@@ -30,7 +30,7 @@ Add the published SDK to your app's Gradle dependencies:
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-sdk:1.1.0'
+    implementation 'com.open4id:open4id-sdk:1.1.2'
 }
 ```
 
