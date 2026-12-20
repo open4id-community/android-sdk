@@ -5,6 +5,7 @@ Open4ID player authentication: OAuth Authorization Code + PKCE, social
 sign-in.
 
 For a step-by-step integration walkthrough, see the [User Guide](USER_GUIDE.md).
+For AdMob ads, see the separate [Ads SDK User Guide](ADS_USER_GUIDE.md).
 
 ## Requirements
 
@@ -45,6 +46,25 @@ dependencies {
     implementation project(':open4id-sdk')
 }
 ```
+
+## Ads SDK (AdMob)
+
+Ad serving is a separate artifact so games that do not show ads keep the
+core SDK's minimal dependency set. It is published on Maven Central as
+`com.open4id:open4id-ads-sdk`:
+
+```gradle
+dependencies {
+    implementation 'com.open4id:open4id-ads-sdk:0.1.0'
+}
+```
+
+Configure the AdMob app id and unit ids in the Publisher Portal's **Ads**
+tab, declare the `com.google.android.gms.ads.APPLICATION_ID` meta-data from
+that tab in your manifest, then use `Open4IDAds.configure(...)` and
+`Open4IDAds.initialize(...)`. See the [Ads SDK User Guide](ADS_USER_GUIDE.md)
+and the runnable
+[android-ads-minimal example](examples/android-ads-minimal/README.md).
 
 ## Quick start: the login view in 5 steps
 

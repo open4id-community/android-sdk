@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Minimal headless host: no browser flows, so no deep-link filter. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Play refuses in-app products without this permission. The example
+         verifies Play purchase tokens through the Open4ID payments surface. -->
+    <uses-permission android:name="com.android.vending.BILLING" />
+
+    <application
+        android:label="Open4ID Ads Minimal"
+        android:theme="@android:style/Theme.Material.Light">
+
+        <!-- Mandatory once the ads SDK artifact is on the classpath: the
+             Google Mobile Ads initializer crashes without it. This example
+             uses Google's official TEST app id so the sample never serves
+             real ads; replace it with your application's AdMob app id from
+             the Portal's Ads tab. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
