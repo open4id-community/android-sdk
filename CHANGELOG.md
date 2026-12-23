@@ -1,7 +1,39 @@
 # Changelog
 
 All notable changes to the Open4ID Android SDK are documented here.
-Coordinates: `com.open4id:open4id-sdk` on Maven Central.
+Coordinates: `com.open4id:open4id-sdk` and `com.open4id:open4id-ads-sdk` on
+Maven Central.
+
+## Ads SDK (`com.open4id:open4id-ads-sdk`)
+
+### 0.2.0 (2026-12-23)
+
+Google UMP consent flow (GDPR / EU user consent policy compliance):
+
+- `Open4IDAds.initialize(Activity, InitializeListener)` gathers consent
+  through Google's UMP SDK (certified CMP, TCF v2.2) before starting the
+  Google Mobile Ads SDK: consent info refresh on every launch, consent form
+  when required, GMA startup gated on `canRequestAds()`. Previous-session
+  consent is honored (fast path right after the update request); consent
+  failures surface through the new `InitializeListener.onError` default with
+  `ads.consent.update_failed` / `ads.consent.form_failed` /
+  `ads.consent.not_granted`.
+- Consent queries without UMP type leakage: `consentStatus(Context)`
+  (`unknown | not_required | required | obtained`), `canRequestAds(Context)`,
+  `privacyOptionsRequired(Context)`, and
+  `showPrivacyOptionsForm(Activity, InitializeListener)` for the
+  always-available privacy settings entry point.
+- `initialize(Context, InitializeListener)` keeps its old behavior (no
+  consent gathering) for hosts with their own certified CMP.
+- New dependency `com.google.android.ump:user-messaging-platform:4.0.0`
+  (implementation scope; no UMP types in the public API).
+- New `ConsentStatusNameTest`; 13 pure-JVM tests.
+
+### 0.1.0 (2026-12-20)
+
+Initial release: standalone bootstrap and host-driven configuration, GMA
+startup with manifest app-id verification and configured test devices, and
+banner / interstitial / rewarded loaders with fail-fast typed errors.
 
 ## 1.1.2 (2026-12-05)
 

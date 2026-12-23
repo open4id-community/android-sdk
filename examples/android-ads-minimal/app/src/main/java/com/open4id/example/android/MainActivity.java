@@ -649,10 +649,23 @@ public class MainActivity extends Activity {
                 appendLog("ads: enabled=" + configuration.enabled
                         + " admob_android_enabled=" + (platform != null && platform.enabled)
                         + " app_id=" + (platform != null ? platform.appId : "(none)"));
-                Open4IDAds.initialize(MainActivity.this, () -> {
-                    adsInitialized = true;
-                    appendLog("ads: Google Mobile Ads initialized (test devices: "
-                            + (platform != null ? platform.testDevices.size() : 0) + ")");
+                // The Activity variant runs the SDK's built-in UMP consent
+                // flow (EU user consent policy) before Google Mobile Ads
+                // starts; consent failures arrive through onError.
+                Open4IDAds.initialize(MainActivity.this, new Open4IDAds.InitializeListener() {
+                    @Override
+                    public void onInitialized() {
+                        adsInitialized = true;
+                        appendLog("ads: Google Mobile Ads initialized (consent: "
+                                + Open4IDAds.consentStatus(MainActivity.this)
+                                + ", test devices: "
+                                + (platform != null ? platform.testDevices.size() : 0) + ")");
+                    }
+
+                    @Override
+                    public void onError(AdsException error) {
+                        appendLog("ads: consent — " + error.code + " — " + error.getMessage());
+                    }
                 });
             } catch (AdsException e) {
                 appendLog("ads: " + e.code + " — " + e.getMessage());

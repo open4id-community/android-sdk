@@ -8,10 +8,11 @@ Step-by-step integration for AdMob ads in an Open4ID-powered Android game.
 2. [Add the dependency](#2-add-the-dependency)
 3. [Declare the AdMob app ID in your manifest](#3-declare-the-admob-app-id-in-your-manifest)
 4. [Configure and initialize](#4-configure-and-initialize)
-5. [Serve ads](#5-serve-ads)
-6. [Errors](#6-errors)
-7. [Verifying on a device](#7-verifying-on-a-device)
-8. [Notes](#8-notes)
+5. [EU consent (UMP, built in)](#5-eu-consent-ump-built-in)
+6. [Serve ads](#6-serve-ads)
+7. [Errors](#7-errors)
+8. [Verifying on a device](#8-verifying-on-a-device)
+9. [Notes](#9-notes)
 
 ## 1. Configure AdMob in the Publisher Portal
 
@@ -31,7 +32,7 @@ Step-by-step integration for AdMob ads in an Open4ID-powered Android game.
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-ads-sdk:0.1.0'
+    implementation 'com.open4id:open4id-ads-sdk:0.2.0'
 }
 ```
 
@@ -60,7 +61,7 @@ Ads initializer's runtime crash.
 import com.open4id.ads.*;
 
 public class AdsSetup {
-    public void setup(android.content.Context context) {
+    public void setup(android.app.Activity activity) {
         new Thread(() -> {
             try {
                 // Loads the application's ads configuration and applies it.
@@ -68,9 +69,11 @@ public class AdsSetup {
                         "app_…",             // Open4ID application id
                         "production",        // development | sandbox | production
                         "sdk_pk_…",          // the app's public SDK key
-                        context.getPackageName());
-                ((android.app.Activity) context).runOnUiThread(
-                        () -> Open4IDAds.initialize(context, null));
+                        activity.getPackageName());
+                activity.runOnUiThread(() -> Open4IDAds.initialize(activity, listener));
+                // The Activity variant gathers GDPR/TCF consent through the
+                // UMP SDK first (section 5); `listener` implements both
+                // onInitialized() and onError(AdsException).
             } catch (AdsException disabledOrFailed) {
                 // ads.disabled: the Portal block is off — stay ad-free.
                 // ads.config.* / ads.network: retry on next launch.
@@ -96,14 +99,66 @@ instead of loading it again:
 
 ```java
 Open4IDAds.configure(adsConfiguration);
-Open4IDAds.initialize(context, null);
+Open4IDAds.initialize(activity, listener);
 ```
 
 `initialize` is safe to call on the main thread; pass an
 `Open4IDAds.InitializeListener` to be notified once Google Mobile Ads is
-ready.
+ready (`onInitialized`) or the consent flow failed (`onError`, an
+`ads.consent.*` code). The `initialize(Context, …)` variant keeps its old
+behavior — no consent gathering — for hosts that run their own
+Google-certified CMP.
 
-## 5. Serve ads
+## 5. EU consent (UMP, built in)
+
+Serving personalized ads in the EEA/UK requires consent gathered by a
+Google-certified CMP (Google EU user consent policy, GDPR/TCF v2.2). The
+`Open4IDAds.initialize(Activity, InitializeListener)` variant runs Google's
+UMP SDK for you, in Google's recommended sequence:
+
+1. `requestConsentInfoUpdate` on every app launch.
+2. `loadAndShowConsentFormIfRequired` — presents the privacy message when
+   one is required; a no-op elsewhere.
+3. Start the Google Mobile Ads SDK only when `canRequestAds()` is true —
+   right after the update request (a previous session's decision) or once
+   the form completes with consent.
+
+```java
+Open4IDAds.InitializeListener listener = new Open4IDAds.InitializeListener() {
+    @Override public void onInitialized() { /* ads ready — serve now */ }
+    @Override public void onError(AdsException error) {
+        // ads.consent.update_failed | ads.consent.form_failed |
+        // ads.consent.not_granted — keep playing without ads.
+    }
+};
+Open4IDAds.initialize(myActivity, listener);
+```
+
+Host-readable consent queries (no UMP types leak into your code):
+
+| Call | Meaning |
+|---|---|
+| `Open4IDAds.consentStatus(activity)` | `unknown` \| `not_required` \| `required` \| `obtained` |
+| `Open4IDAds.canRequestAds(activity)` | Ad requests are allowed under the gathered consent |
+| `Open4IDAds.privacyOptionsRequired(activity)` | A visible privacy options entry point is required |
+
+When `privacyOptionsRequired` is true, offer an always-available privacy
+settings button that presents the form again:
+
+```java
+if (Open4IDAds.privacyOptionsRequired(this)) {
+    privacyButton.setVisibility(View.VISIBLE);
+    privacyButton.setOnClickListener(v ->
+            Open4IDAds.showPrivacyOptionsForm(this, null));
+}
+```
+
+Publishing note: publish a privacy message for your AdMob app under
+**Privacy & messaging** in the AdMob console, otherwise the UMP SDK answers
+`not_required` and no form appears (see Google's "Troubleshoot consent
+status").
+
+## 6. Serve ads
 
 ### Banner
 
@@ -142,7 +197,7 @@ rewarded.load(context, new Open4IDAdsRewarded.Callback() {
 });
 ```
 
-## 6. Errors
+## 7. Errors
 
 | Code | Meaning | Typical handling |
 |---|---|---|
@@ -152,9 +207,12 @@ rewarded.load(context, new Open4IDAdsRewarded.Callback() {
 | `ads.format_not_configured` | No unit id for that format | Serve a different format or none. |
 | `ads.bootstrap.<code>` | Configuration request failed (code carried) | Retry next launch; never block gameplay. |
 | `ads.network` | Transport / load failure | Retry next launch. |
+| `ads.consent.update_failed` | UMP consent info update failed, no previous consent | Retry next launch; never block gameplay. |
+| `ads.consent.form_failed` | Consent / privacy options form failed | Retry next launch. |
+| `ads.consent.not_granted` | Consent completed without permission to request ads | Treat as "no ads" (respect the user's choice). |
 | `ads.config.missing_app_id` | Manifest meta-data missing/malformed | Fix the manifest (section 3). |
 
-## 7. Verifying on a device
+## 8. Verifying on a device
 
 1. **Emulator**: Google always serves test ads — no configuration needed.
 2. **Real device**: run once; logcat prints the device hash. Add it to the
@@ -163,7 +221,7 @@ rewarded.load(context, new Open4IDAdsRewarded.Callback() {
 4. Flip the Portal block off and confirm every entry point throws
    `AdsException.disabled` and no ad loads.
 
-## 8. Notes
+## 9. Notes
 
 - The SDK never gates gameplay on ads: every failure is a typed exception
   the host catches.

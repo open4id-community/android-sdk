@@ -55,9 +55,13 @@ core SDK's minimal dependency set. It is published on Maven Central as
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-ads-sdk:0.1.0'
+    implementation 'com.open4id:open4id-ads-sdk:0.2.0'
 }
 ```
+
+Since 0.2.0 the ads SDK gathers GDPR/TCF v2.2 consent through Google's UMP
+SDK (a certified CMP) before the Google Mobile Ads SDK starts, as required
+for serving ads in the EEA/UK (Google EU user consent policy).
 
 Configure the AdMob app id and unit ids in the Publisher Portal's **Ads**
 tab, declare the `com.google.android.gms.ads.APPLICATION_ID` meta-data from

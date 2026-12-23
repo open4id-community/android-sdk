@@ -32,7 +32,8 @@ dependencies {
     // example consumes exactly what game developers consume. Play Billing
     // comes from the SDK itself (built-in store, 0.6.0+).
     implementation 'com.open4id:open4id-sdk:1.1.2'
-    // Ads SDK (Maven Central, 0.1.0). It carries play-services-ads (the one
-    // dependency the core SDK deliberately omits).
-    implementation 'com.open4id:open4id-ads-sdk:0.1.0'
+    // Ads SDK (Maven Central, 0.2.0). It carries play-services-ads (the one
+    // dependency the core SDK deliberately omits) and runs the built-in UMP
+    // consent flow (EU user consent policy) before Google Mobile Ads starts.
+    implementation 'com.open4id:open4id-ads-sdk:0.2.0'
 }
