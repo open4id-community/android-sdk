@@ -27,8 +27,8 @@ The **Endpoint** field defaults to `https://id.open4id.com/api`.
 
 ## Build wiring
 
-- Core SDK: published `com.open4id:open4id-sdk:1.1.2` (Maven Central).
-- Ads SDK: published `com.open4id:open4id-ads-sdk:0.2.0` (Maven Central).
+- Core SDK: published `com.open4id:open4id-sdk:1.2.0` (Maven Central).
+- Ads SDK: published `com.open4id:open4id-ads-sdk:0.3.0` (Maven Central).
   `play-services-ads` comes from the ads SDK itself (`api`), so this example
   adds no Google dependency of its own. Since 0.2.0, initializing ads also
   gathers EU consent through the built-in UMP flow (see the

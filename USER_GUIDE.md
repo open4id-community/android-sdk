@@ -18,6 +18,7 @@ and advanced examples, see the [Android SDK reference](README.md) and the
 8. [Payments and entitlements](#payments-and-entitlements)
 9. [Tracking and server callbacks](#tracking-and-server-callbacks)
 10. [Errors, security, and troubleshooting](#errors-security-and-troubleshooting)
+11. [The optional auth bridge](#the-optional-auth-bridge)
 
 ## Requirements and installation
 
@@ -30,7 +31,7 @@ Add the published SDK to your app's Gradle dependencies:
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-sdk:1.1.2'
+    implementation 'com.open4id:open4id-sdk:1.2.0'
 }
 ```
 
@@ -270,3 +271,56 @@ SDK errors carry stable keys and codes; inspect the cause of an exceptional
 future rather than branching on localized UI text. Never embed private keys,
 provider secrets, or `sdk_sk_...` in an app. Use HTTPS for deployed services
 and avoid logging tokens or purchase proofs.
+
+## The optional auth bridge
+
+If you would rather not wire the sections above yourself, add the optional
+`open4id-auth-bridge` artifact (`com.open4id:open4id-auth-bridge:1.2.0` on
+Maven Central; source module `:open4id-auth-bridge` in this repository).
+It is a thin, instance-based layer **on top of** the SDK you just learned:
+same configuration values, same flows, same errors — plus the Android
+lifecycle plumbing every game otherwise copies.
+
+What it does for you:
+
+- Builds a validated `BridgeConfig` (same fields as `configure(...)` plus
+  login-dialog presentation: app name and locale).
+- Attaches/detaches to your `Activity` without static references, creates
+  the built-in Play Billing store **before** the first bootstrap, and
+  re-syncs state when the activity is recreated.
+- Opens/closes the built-in login dialog for you, including the
+  bootstrap-first dance, back-press handling, and dismiss cleanup.
+- Caches and forwards social deep links and forwards Google activity
+  results to your own sign-in client (`AuthClientProvider` +
+  `ActivityResultHandler` keep Google Sign-In in your app, never in the
+  bridge).
+- Reports every outcome as a semantic event (`auth.signedIn`,
+  `auth.bootstrapFailed`, `payment.result`, `entitlements.changed`, ...)
+  on the main thread, with stable payload keys. Map those to your game's
+  own event bus or scripting ids — the bridge never touches Lua or any UI
+  framework.
+
+Add it next to the core SDK:
+
+```gradle
+dependencies {
+    implementation 'com.open4id:open4id-sdk:1.2.0'
+    implementation 'com.open4id:open4id-auth-bridge:1.2.0'
+}
+```
+
+Minimal start:
+
+```java
+Open4IDAuthBridge bridge = new Open4IDAuthBridge(config, event -> log(event.name));
+bridge.attach(activity);
+bridge.start();
+// later, in onDestroy:
+bridge.release();
+```
+
+Dependency isolation is preserved: the bridge depends only on
+`open4id-sdk` — no ads SDK, no Google Mobile Ads, no UMP, no Play Services
+Auth. See the [bridge section in the README](README.md#optional-auth-bridge-open4id-auth-bridge)
+for the full operation list, lifecycle contract, and the `bridge.*` error
+codes.

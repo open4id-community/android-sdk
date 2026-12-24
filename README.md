@@ -35,7 +35,7 @@ Published to Maven Central as `com.open4id:open4id-sdk` ([changelog](CHANGELOG.m
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-sdk:1.1.2'
+    implementation 'com.open4id:open4id-sdk:1.2.0'
 }
 ```
 
@@ -44,6 +44,8 @@ Multi-module local builds can depend on the source module instead:
 ```gradle
 dependencies {
     implementation project(':open4id-sdk')
+    // Optional: the lifecycle-aware host bridge (see its section below).
+    implementation project(':open4id-auth-bridge')
 }
 ```
 
@@ -55,13 +57,20 @@ core SDK's minimal dependency set. It is published on Maven Central as
 
 ```gradle
 dependencies {
-    implementation 'com.open4id:open4id-ads-sdk:0.2.0'
+    implementation 'com.open4id:open4id-ads-sdk:0.3.0'
 }
 ```
 
 Since 0.2.0 the ads SDK gathers GDPR/TCF v2.2 consent through Google's UMP
 SDK (a certified CMP) before the Google Mobile Ads SDK starts, as required
 for serving ads in the EEA/UK (Google EU user consent policy).
+
+The optional `com.open4id:open4id-ads-bridge:0.3.0` artifact wraps the
+lifecycle, UMP-gated initialization, presentation, and semantic events for
+hosts that want the thin adapter pattern; it depends only on
+`open4id-ads-sdk` (no core SDK). The auth-only counterpart is
+`com.open4id:open4id-auth-bridge:1.2.0` (see the optional auth bridge section
+below).
 
 Configure the AdMob app id and unit ids in the Publisher Portal's **Ads**
 tab, declare the `com.google.android.gms.ads.APPLICATION_ID` meta-data from
@@ -1025,6 +1034,120 @@ need checked-exception plumbing:
 | `system.service.down` | 503 | Dependency unreachable |
 | `system.internal_error` | 500 | Unexpected failure |
 
+## Optional auth bridge (`open4id-auth-bridge`)
+
+A second, additive artifact in this repository for hosts that want the
+recurring Android orchestration (attach/detach lifecycle, store ordering,
+login-dialog lifecycle, deep links, activity-result forwarding, payments
+flows) off their own code. The bridge wraps one
+[`Open4IDAuthClient`](#headless-flows) and reports outcomes as **semantic
+events** — `auth.bootstrapSucceeded`, `auth.bootstrapFailed`,
+`auth.signedIn`, `auth.signedOut`, `auth.accountDeleted`,
+`auth.stateChanged`, `auth.registered`, `auth.error`,
+`entitlements.changed`, `payment.result` — with stable snake_case payload
+keys and primitive values. It never exposes Lua event ids, scripting
+payload formats, or SDK UI types; a game's thin adapter keeps owning that
+mapping.
+
+Dependency rules (mirroring the auth/ads split):
+
+- `open4id-auth-bridge` depends only on `com.open4id:open4id-sdk` (compile /
+  `api` scope, since it injects and returns SDK types). It pulls **no**
+  `open4id-ads-sdk`, Google Mobile Ads, UMP, or `play-services-auth`.
+- Google Sign-In stays **host-owned**: hosts inject their own client
+  subclass (e.g. a `SocialAuthClient` over `play-services-auth`) through
+  `AuthClientProvider` and forward `onActivityResult` through the bridge's
+  `ActivityResultHandler`. Without one, every non-Google flow still works.
+- The existing `com.open4id:open4id-sdk` artifact is unchanged and remains
+  usable directly; the bridge is opt-in per app. Both artifacts publish from
+  this repository in lockstep (currently `1.2.0`).
+
+The additive Maven Central artifact ships alongside the core SDK:
+
+```gradle
+dependencies {
+    implementation 'com.open4id:open4id-auth-bridge:1.2.0'
+}
+```
+
+Source builds use the Gradle modules instead:
+
+```gradle
+// settings.gradle
+include(":open4id-sdk")
+include(":open4id-auth-bridge")
+
+// app build.gradle
+dependencies {
+    implementation project(':open4id-auth-bridge')
+}
+```
+
+Minimal wiring:
+
+```java
+BridgeConfig config = BridgeConfig.builder()
+        .appId("app_...")                     // publisher-owned values
+        .environment("production")
+        .publicSdkKey("sdk_pk_...")
+        .redirectUri("com.example.game://open4id/callback")
+        .packageName(getPackageName())
+        .appName("My Game")                   // login-dialog presentation
+        .locale("en")
+        .build();
+
+Open4IDAuthBridge bridge = new Open4IDAuthBridge(config,
+        (cfg, activity) -> new SocialAuthClient(transport, activity), // host-owned Google
+        event -> handleBridgeEvent(event),                            // semantic events
+        null);                                                        // default main-thread dispatcher
+
+// Activity lifecycle (main thread):
+bridge.attach(activity);          // configures the client once, creates the
+                                  // built-in Play Billing store BEFORE any
+                                  // bootstrap, re-syncs state on re-attach
+bridge.start();                   // bootstrap + launch restore (+ guest sign-in);
+                                  // single-flight
+bridge.openLoginDialog();         // bootstraps first when needed; back press and
+                                  // dismiss are handled via onLoginDialogBack()
+                                  // and the presenter's dismiss callback
+
+// Host forwarding (main thread):
+bridge.onNewIntent(intent);       // deep links; cached until configured
+bridge.forwardActivityResult(requestCode, resultCode, data); // Google result
+
+// Session / payments / tracking (see the bridge javadoc for the full list):
+bridge.continueAsGuest(); bridge.signInWithPassword(email, password);
+bridge.register(email, password); bridge.refreshSession();
+bridge.signOut(); bridge.deleteAccount();
+bridge.restorePurchases(false /* passive */ or true /* interactive */);
+bridge.purchaseProduct("sku_premium");
+bridge.refreshEntitlements(); bridge.hasEntitlement("premium");
+bridge.trackEvent("level_completed", 5.0); bridge.setTrackingOptOut(true);
+
+// Teardown (main thread):
+bridge.detach();                  // onDestroy: unbinds presentation, closes the dialog
+bridge.release();                 // final: listeners off, store ended, client dropped
+```
+
+Lifecycle contract:
+
+- The bridge is instance-based and keeps **no static Activity or dialog
+  references**. `attach` is idempotent; re-attaching after an activity
+  recreation rebinds presentation, clears obsolete dialog references, and
+  emits a fresh `auth.stateChanged` snapshot. `release` stops every
+  callback and operation; a later `attach` starts a fresh client lifecycle.
+- Listener callbacks and dialog presentation run on the main thread through
+  an injectable `MainThreadDispatcher`. The bridge never blocks on SDK
+  futures; operations return `CompletableFuture`s on the SDK's worker pool.
+- While detached, events keep flowing (state getters stay readable) but the
+  dialog is closed and the host activity is unbound. After release,
+  callbacks stop entirely.
+
+Bridge-only error codes (everything else keeps the SDK's stable
+`client.*` / `system.*` keys — see [Error Keys](#error-keys)):
+`bridge.invalid_config`, `bridge.not_configured`, `bridge.detached`,
+`bridge.released`, `bridge.store_unavailable`, `bridge.dialog_unavailable`.
+
 ## Testing
 
 Run from `sdks/android/` (no Gradle wrapper is checked in; use the
@@ -1260,14 +1383,14 @@ Release steps, from `sdks/android/`:
 ```bash
 # 1. Bump VERSION_NAME in gradle.properties (and versionName in
 #    open4id-sdk/build.gradle), add a CHANGELOG.md entry.
-# 2. Full verification:
-gradle :open4id-sdk:testDebugUnitTest
+# 2. Full verification (core + bridge):
+gradle :open4id-sdk:testDebugUnitTest :open4id-auth-bridge:testDebugUnitTest
 # 3. Dry-run the publication wiring locally (no credentials needed):
-gradle :open4id-sdk:publishToMavenLocal -PsignAllPublications=false
-# 4. Upload (manual close on the Central Portal afterwards):
-gradle :open4id-sdk:publishToMavenCentral
-# ...or upload and release in one step:
-gradle :open4id-sdk:publishAndReleaseToMavenCentral
+gradle :open4id-sdk:publishToMavenLocal :open4id-auth-bridge:publishToMavenLocal -PsignAllPublications=false
+# 4. Upload both artifacts (manual close on the Central Portal afterwards):
+gradle :open4id-sdk:publishToMavenCentral :open4id-auth-bridge:publishToMavenCentral
+# ...or upload and release both in one step:
+gradle :open4id-sdk:publishAndReleaseToMavenCentral :open4id-auth-bridge:publishAndReleaseToMavenCentral
 ```
 
 Published artifacts appear on Central 10–30 minutes after release.

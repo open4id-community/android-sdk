@@ -6,6 +6,43 @@ Maven Central.
 
 ## Ads SDK (`com.open4id:open4id-ads-sdk`)
 
+### 0.3.0 (2026-12-24)
+
+New optional bridge artifact `com.open4id:open4id-ads-bridge` (ships alongside
+the ads SDK):
+
+- Lifecycle-aware, instance-based host bridge over the ads SDK: attach/
+  detach/re-attach and release, no static `Activity` references, all UI
+  work and listener callbacks on the main thread, blocking standalone
+  configure off the main thread.
+- Configuration either as standalone bootstrap fields (`appId`,
+  `environment`, `publicSdkKey`, `packageName`, optional `endpoint`) or as
+  an already-parsed `AdsConfiguration` (no network call); the
+  `open4id-ads-sdk` dependency stays the only Open4ID dependency (no core
+  SDK).
+- UMP-gated initialization through `Open4IDAds.initialize(Activity, …)` with
+  the existing typed `ads.consent.*` errors; concurrent/retried init calls
+  never stack duplicate consent forms; consent status, `canRequestAds`,
+  `privacyOptionsRequired`, and the privacy options form are exposed
+  without UMP types.
+- Pending-action queue: ad operations requested before initialization are
+  flushed in order on success; failure clears the queue, emits an error,
+  and permits retry.
+- Banner (top/bottom through a host root view with clean replacement;
+  optional centered max width in dp via `showBanner(position, maxWidthDp)`),
+  interstitial, and rewarded presentation through the SDK's controllers,
+  reporting semantic events with stable payload keys: `ads.initialized`,
+  `ads.error`, `ads.rewardEarned` (`format`, `amount`), `ads.dismissed`
+  (`format`), `ads.consentChanged`.
+- Typed error mapping: SDK failures keep their `ads.*` codes; bridge-only
+  state/config codes are `ads.bridge.not_configured`,
+  `ads.bridge.invalid_configuration`, `ads.bridge.detached`,
+  `ads.bridge.no_root_view`, `ads.bridge.unexpected`.
+- 52 pure-JVM unit tests over injectable seams (configuration, init/queue
+  ordering, retry, duplicate-init guard, consent mapping, privacy form,
+  banner replace/remove, interstitial/rewarded callbacks, lifecycle
+  re-attach/release, main-thread delivery, and dependency isolation).
+
 ### 0.2.0 (2026-12-23)
 
 Google UMP consent flow (GDPR / EU user consent policy compliance):
@@ -20,20 +57,58 @@ Google UMP consent flow (GDPR / EU user consent policy compliance):
   `ads.consent.not_granted`.
 - Consent queries without UMP type leakage: `consentStatus(Context)`
   (`unknown | not_required | required | obtained`), `canRequestAds(Context)`,
-  `privacyOptionsRequired(Context)`, and
-  `showPrivacyOptionsForm(Activity, InitializeListener)` for the
-  always-available privacy settings entry point.
+  `privacyOptionsRequired(Context)`, and `showPrivacyOptionsForm(Activity,
+  InitializeListener)` for the always-available privacy settings entry point.
 - `initialize(Context, InitializeListener)` keeps its old behavior (no
-  consent gathering) for hosts with their own certified CMP.
+  consent gathering) for hosts with their own certified CMP; documented in
+  USER_GUIDE.md.
 - New dependency `com.google.android.ump:user-messaging-platform:4.0.0`
   (implementation scope; no UMP types in the public API).
 - New `ConsentStatusNameTest`; 13 pure-JVM tests.
 
 ### 0.1.0 (2026-12-20)
 
-Initial release: standalone bootstrap and host-driven configuration, GMA
-startup with manifest app-id verification and configured test devices, and
-banner / interstitial / rewarded loaders with fail-fast typed errors.
+Initial release.
+
+- `Open4IDAds.configure(...)` (standalone bootstrap) and
+  `configure(AdsConfiguration)` (host-injected ads block); both throw
+  `AdsException.disabled` uniformly when the Portal block is disabled.
+- `Open4IDAds.initialize(Context, InitializeListener)` wraps Google Mobile Ads
+  startup, verifies the mandatory manifest `APPLICATION_ID` meta-data first
+  (typed `ads.config.missing_app_id` instead of the GMA runtime crash), and
+  applies the configured test devices before the first request.
+- `Open4IDAdsBanner`, `Open4IDAdsInterstitial`, `Open4IDAdsRewarded` with
+  fail-fast typed errors.
+- Pure-JVM configuration-layer tests (11 tests); ad serving itself is
+  verified through the manual device checklist in USER_GUIDE.md.
+
+## 1.2.0 (2026-12-24)
+
+- **New optional artifact `open4id-auth-bridge`** (module
+  `:open4id-auth-bridge`, namespace `com.open4id.sdk.bridge`, main class
+  `Open4IDAuthBridge`): an additive, instance-based, lifecycle-aware host
+  bridge around the core SDK. It owns the host orchestration every game
+  otherwise copies — attach/detach/re-attach with no static Activity
+  references, built-in Play Billing store created before bootstrap/launch
+  restore, login-dialog open/close/back/dismiss lifecycle, deep-link
+  caching/forwarding, Google activity-result forwarding through a
+  host-owned client provider (`AuthClientProvider` + `ActivityResultHandler`),
+  session flows, tracking, and passive/interactive restores, purchases, and
+  entitlements. Outcomes are reported as semantic events
+  (`auth.bootstrapSucceeded`, `auth.bootstrapFailed`, `auth.signedIn`,
+  `auth.signedOut`, `auth.accountDeleted`, `auth.stateChanged`,
+  `auth.registered`, `auth.error`, `entitlements.changed`,
+  `payment.result`) with stable snake_case payload keys and primitive
+  values — no Lua event ids, no SDK UI types. Errors keep the SDK's stable
+  codes; bridge-only codes cover bridge state/config only
+  (`bridge.invalid_config`, `bridge.not_configured`, `bridge.detached`,
+  `bridge.released`, `bridge.store_unavailable`, `bridge.dialog_unavailable`).
+  The bridge depends only on `open4id-sdk` — no `open4id-ads-sdk`, Google
+  Mobile Ads, UMP, or Play Services Auth; Google Sign-In stays host-owned.
+  Callbacks and dialog presentation run on the main thread (injectable
+  dispatcher); operations never block on SDK futures. Ships in lockstep
+  alongside 1.2.0; the existing `open4id-sdk` artifact and its public API
+  and dependencies are unchanged.
 
 ## 1.1.2 (2026-12-05)
 
