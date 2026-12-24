@@ -1,27 +1,38 @@
-# Open4ID minimal Android ads sample (headless)
+# Open4ID minimal Android ads sample (ads bridge)
 
 The ads variant of [`android-sdk-minimal`](../android-sdk-minimal): the same
-headless `Open4IDAuthClient` flows (register, sign in, guest, refresh, sign
-out, Play Billing payments) plus the **Open4ID ads SDK** — configure, Google
-Mobile Ads initialization, banner, interstitial, and rewarded.
+headless core-SDK flows (register, sign in, guest, refresh, sign out, Play
+Billing payments) plus the **Open4ID ads bridge** (`Open4IDAdsBridge`) —
+configure, UMP-gated Google Mobile Ads initialization, default and centered
+320dp banners, banner removal, interstitial, and rewarded.
 
 Same `applicationId` (`com.open4id.example.android`) and redirect URI as the
 other Android examples — installing one replaces the other on the device.
 
 ## What the ads buttons do
 
-1. **Ads: configure + initialize** — applies the application's ads
-   configuration from the Publisher Portal's Ads tab, verifies the manifest
-   meta-data, applies the configured test devices, and initializes the
-   Google Mobile Ads SDK. Typed failures (`ads.disabled`,
-   `ads.config.missing_app_id`, …) are logged, never crash.
-2. **Ads: banner** — opens a minimal ads screen and loads a banner from the
-   Portal-configured banner unit id.
-3. **Ads: interstitial / rewarded** — loads and presents full screen; the
-   rewarded callback logs the earned reward (type, amount).
+1. **Ads: configure + initialize** — creates a fresh `Open4IDAdsBridge` from
+   the current fields with a standalone configuration and calls
+   `initializeAds()`. The bridge fetches the ads block off the main thread,
+   verifies the manifest meta-data, applies the configured test devices, runs
+   UMP consent, and initializes the Google Mobile Ads SDK. Typed failures
+   (`ads.disabled`, `ads.config.missing_app_id`, `ads.bridge.*`, …) arrive as
+   `ads.error` semantic events and are logged, never crash.
+2. **Ads: banner** — opens a minimal ads screen and calls
+   `showBanner("bottom")`: the default full-width adaptive banner pinned to the
+   bottom of the root view.
+3. **Ads: centered banner (320dp)** — additive narrow banner demo:
+   `showBanner("bottom", 320)` caps the adaptive banner at 320dp and centers it
+   horizontally in the root view (larger values clamp to the root width).
+4. **Ads: hide banner** — calls `hideBanner()`, removing the managed banner.
+5. **Ads: interstitial / rewarded** — present full screen through the bridge;
+   `ads.rewardEarned` (`format`, `amount`) and `ads.dismissed` (`format`)
+   events log the outcomes.
 
 A format without a Portal unit id answers `ads.format_not_configured` — that
-is the SDK's fail-fast contract, not a sample bug.
+is the SDK's fail-fast contract, not a sample bug. Semantic events
+(`ads.initialized`, `ads.error`, `ads.rewardEarned`, `ads.dismissed`,
+`ads.consentChanged`) are also printed on the same log console.
 
 The **Endpoint** field defaults to `https://id.open4id.com/api`.
 
@@ -30,9 +41,26 @@ The **Endpoint** field defaults to `https://id.open4id.com/api`.
 - Core SDK: published `com.open4id:open4id-sdk:1.2.0` (Maven Central).
 - Ads SDK: published `com.open4id:open4id-ads-sdk:0.3.0` (Maven Central).
   `play-services-ads` comes from the ads SDK itself (`api`), so this example
-  adds no Google dependency of its own. Since 0.2.0, initializing ads also
-  gathers EU consent through the built-in UMP flow (see the
-  [Ads SDK User Guide](../../ADS_USER_GUIDE.md), section 5).
+  adds no Google dependency of its own.
+- Optional ads bridge: published `com.open4id:open4id-ads-bridge:0.3.0`
+  (Maven Central). It depends only on the ads SDK (never on the core auth SDK)
+  and adds Activity attach/detach wiring, initialization ordering, the
+  pending-action queue, banner layout, and semantic events.
+
+```gradle
+dependencies {
+    implementation 'com.open4id:open4id-sdk:1.2.0'
+    implementation 'com.open4id:open4id-ads-sdk:0.3.0'
+    implementation 'com.open4id:open4id-ads-bridge:0.3.0'
+}
+```
+
+The activity supplies the root `ViewGroup` resolver (`() -> adsBannerRoot`),
+attaches/detaches the bridge to its lifecycle, and installs the semantic event
+listener. The example's `adsGuard()` keeps the direct "configure + initialize
+first" flow readable; hosts that prefer the bridge's queue can call
+`showBanner`/`showInterstitial`/`showRewarded` before initialization and the
+bridge flushes them in order after success.
 
 ## Manifest
 
@@ -61,8 +89,8 @@ In the Publisher Portal:
    devices. Google Mobile Ads logs the hash with "Use this device id to
    register test devices".
 
-See the [Open4ID Ads SDK User Guide](../../ADS_USER_GUIDE.md) for the full
-integration reference.
+See the [Open4ID Ads SDK User Guide](../../sdks/ads/android-sdk/USER_GUIDE.md)
+for the full integration reference.
 
 ## Build and run
 

@@ -6,33 +6,30 @@ import android.text.method.ScrollingMovementMethod;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import androidx.annotation.NonNull;
-
-import com.open4id.ads.AdsConfiguration;
-import com.open4id.ads.AdsException;
-import com.open4id.ads.Open4IDAds;
-import com.open4id.ads.Open4IDAdsBanner;
-import com.open4id.ads.Open4IDAdsInterstitial;
-import com.open4id.ads.Open4IDAdsRewarded;
+import com.open4id.ads.bridge.Open4IDAdsBridge;
 import com.open4id.sdk.Open4IDAuthClient;
 import com.open4id.sdk.Open4IDPlayBillingStore;
 import com.open4id.sdk.PaymentTypes;
 
+import java.util.Map;
+
 /**
  * Ads variant of the minimal published-SDK integration (see
  * {@code android-sdk-minimal}): the same headless {@link Open4IDAuthClient}
- * flows plus the Open4ID ads SDK — configure (loads the application's ads
- * configuration), initialize, banner, interstitial, rewarded. No framework,
- * no view code.
+ * flows plus the Open4ID ads bridge — configuration (standalone bootstrap of
+ * the {@code ads} block), UMP-gated mobile-ads initialization, default and
+ * centered 320dp banners, banner removal, interstitial, and rewarded. The
+ * bridge owns Activity wiring, the pending-action queue, and semantic events.
  *
- * <p>The package name plus redirect URI below must be registered in the
- * Publisher Portal first (Portal → Applications → Authentication: enable the
+ * <p>The package name plus redirect URI below must be registered for the dev
+ * application first (Portal → Applications → Authentication: enable the
  * android platform with this exact package, and register the exact redirect
- * URI) — otherwise authentication fails with {@code client.bootstrap.invalid}. The
+ * URI) — otherwise bootstrap answers {@code client.bootstrap.invalid}. The
  * AdMob unit ids come from the Portal's Ads tab; this example's manifest
  * carries Google's test application id so the sample never serves real ads.</p>
  */
@@ -61,14 +58,12 @@ public class MainActivity extends Activity {
     // The SDK's built-in Play Billing store (created on first open); the
     // SDK owns the sheet, verification, and the acknowledge lifecycle.
     private Open4IDPlayBillingStore store;
-    // Ads screen state (see openAds): the ads SDK is configured through its
-    // own bootstrap call, so it works even when this host never bootstraps
-    // the core SDK. The loaders fail fast with typed AdsException codes.
+    // Ads screen + bridge state: the ads bridge performs its own standalone
+    // bootstrap, so it works even when this host never bootstraps the core
+    // SDK. It owns initialization ordering, the pending queue, and events.
     private boolean showingAds = false;
-    private Open4IDAdsBanner banner;
-    private Open4IDAdsInterstitial interstitial;
-    private Open4IDAdsRewarded rewarded;
-    private volatile boolean adsInitialized = false;
+    private Open4IDAdsBridge adsBridge;
+    private FrameLayout adsBannerRoot;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -96,7 +91,9 @@ public class MainActivity extends Activity {
         button(root, "4. Sign out", this::onSignOut);
         button(root, "5. Payments (Play Billing)", this::openPayments);
         button(root, "6. Ads: configure + initialize", this::onAdsInitialize);
-        button(root, "7. Ads: banner", this::onAdsBanner);
+        button(root, "7a. Ads: banner", this::onAdsBanner);
+        button(root, "7b. Ads: centered banner (320dp)", this::onAdsCenteredBanner);
+        button(root, "7c. Ads: hide banner", this::onAdsHideBanner);
         button(root, "8. Ads: interstitial", this::onAdsInterstitial);
         button(root, "9. Ads: rewarded", this::onAdsRewarded);
 
@@ -606,6 +603,12 @@ public class MainActivity extends Activity {
             store.end();
             store = null;
         }
+        if (adsBridge != null) {
+            adsBridge.detach(this);
+            adsBridge.release();
+            adsBridge = null;
+        }
+        adsBannerRoot = null;
         super.onDestroy();
     }
 
@@ -629,184 +632,169 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------
-    // Ads (Open4ID ads SDK)
+    // Ads (Open4IDAdsBridge)
     // ------------------------------------------------------------------
 
     /**
-     * Loads and applies the application's ads configuration, then initializes
-     * the Google Mobile Ads SDK. Both steps answer typed
-     * {@link AdsException} codes — notably {@code ads.disabled} when the
-     * Portal block is off and {@code ads.config.missing_app_id} when the
-     * manifest meta-data is missing.
+     * Builds a fresh bridge from the current fields and starts the standalone
+     * configure → UMP-gated initialize chain. {@code Config.standalone} fetches
+     * the ads block off the main thread; the bridge queues actions requested
+     * before initialization and emits semantic events on the main thread.
      */
     private void onAdsInitialize() {
-        appendLog("ads: configure…");
-        new Thread(() -> {
-            try {
-                AdsConfiguration configuration = Open4IDAds.configure(
-                        text(endpoint), text(appId), text(environment), text(publicKey), getPackageName());
-                AdsConfiguration.Platform platform = configuration.platform();
-                appendLog("ads: enabled=" + configuration.enabled
-                        + " admob_android_enabled=" + (platform != null && platform.enabled)
-                        + " app_id=" + (platform != null ? platform.appId : "(none)"));
-                // The Activity variant runs the SDK's built-in UMP consent
-                // flow (EU user consent policy) before Google Mobile Ads
-                // starts; consent failures arrive through onError.
-                Open4IDAds.initialize(MainActivity.this, new Open4IDAds.InitializeListener() {
-                    @Override
-                    public void onInitialized() {
-                        adsInitialized = true;
-                        appendLog("ads: Google Mobile Ads initialized (consent: "
-                                + Open4IDAds.consentStatus(MainActivity.this)
-                                + ", test devices: "
-                                + (platform != null ? platform.testDevices.size() : 0) + ")");
-                    }
+        if (adsBridge != null) {
+            adsBridge.detach(this);
+            adsBridge.release();
+            adsBridge = null;
+        }
+        appendLog("ads: configure (bootstrap)…");
+        Open4IDAdsBridge bridge = new Open4IDAdsBridge(new Open4IDAdsBridge.Dependencies()
+                .config(Open4IDAdsBridge.Config.standalone(
+                        text(endpoint), text(appId), text(environment),
+                        text(publicKey), getPackageName()))
+                .listener(this::onAdsEvent)
+                .rootViewProvider(() -> adsBannerRoot));
+        adsBridge = bridge;
+        bridge.attach(this);
+        bridge.initializeAds();
+    }
 
-                    @Override
-                    public void onError(AdsException error) {
-                        appendLog("ads: consent — " + error.code + " — " + error.getMessage());
-                    }
-                });
-            } catch (AdsException e) {
-                appendLog("ads: " + e.code + " — " + e.getMessage());
-            }
-        }, "open4id-ads-configure").start();
+    /** Semantic ads events → shared log console. Runs on the main thread. */
+    private void onAdsEvent(Open4IDAdsBridge.AdsEvent event) {
+        appendLog("event " + event.name + " " + event.payload);
+        Map<String, Object> payload = event.payload;
+        switch (event.name) {
+            case Open4IDAdsBridge.EVENT_INITIALIZED:
+                appendLog("ads: Google Mobile Ads initialized (test devices: "
+                        + payload.get(Open4IDAdsBridge.PAYLOAD_TEST_DEVICE_COUNT) + ")");
+                break;
+            case Open4IDAdsBridge.EVENT_ERROR:
+                appendLog("ads: " + payload.get(Open4IDAdsBridge.PAYLOAD_CODE)
+                        + " — " + payload.get(Open4IDAdsBridge.PAYLOAD_MESSAGE));
+                break;
+            case Open4IDAdsBridge.EVENT_REWARD_EARNED:
+                appendLog("ads: REWARD earned type="
+                        + payload.get(Open4IDAdsBridge.PAYLOAD_FORMAT)
+                        + " amount=" + payload.get(Open4IDAdsBridge.PAYLOAD_AMOUNT));
+                break;
+            case Open4IDAdsBridge.EVENT_DISMISSED:
+                appendLog("ads: " + payload.get(Open4IDAdsBridge.PAYLOAD_FORMAT)
+                        + " dismissed");
+                break;
+            case Open4IDAdsBridge.EVENT_CONSENT_CHANGED:
+                appendLog("ads: consent status=" + payload.get(Open4IDAdsBridge.PAYLOAD_STATUS)
+                        + " canRequestAds=" + payload.get(Open4IDAdsBridge.PAYLOAD_CAN_REQUEST_ADS)
+                        + " privacyOptionsRequired="
+                        + payload.get(Open4IDAdsBridge.PAYLOAD_PRIVACY_OPTIONS_REQUIRED));
+                break;
+            default:
+                break;
+        }
     }
 
     private void onAdsBanner() {
-        if (adsGuard()) return;
-        setContentView(buildAdsScreen());
-        showingAds = true;
-        LinearLayout host = findViewById(ADS_BANNER_HOST_ID);
-        try {
-            banner = new Open4IDAdsBanner(this);
-            host.addView(banner.view(),
-                    new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            (int) (50 * getResources().getDisplayMetrics().density)));
-            banner.load();
-            appendLog("ads: banner requested (Test Ad expected on emulators/"
-                    + "registered devices)");
-        } catch (AdsException e) {
-            appendLog("ads: " + e.code + " — " + e.getMessage());
+        showBannerScreen(null);
+    }
+
+    private void onAdsCenteredBanner() {
+        showBannerScreen(320);
+    }
+
+    private void onAdsHideBanner() {
+        if (adsBridge == null) {
+            appendLog("ads: no bridge — configure + initialize first");
+            return;
         }
+        adsBridge.hideBanner();
+        appendLog("ads: banner hidden");
+    }
+
+    /**
+     * Opens the minimal ads screen (a full-screen FrameLayout so the bridge
+     * can anchor the banner top/bottom and center a capped-width banner) and
+     * requests the banner after layout so the root width is known. A null
+     * maxWidth keeps the default adaptive full-width layout; 320 requests the
+     * compact centered banner.
+     */
+    private void showBannerScreen(Integer maxWidthDp) {
+        if (adsGuard()) {
+            return;
+        }
+        FrameLayout screen = buildAdsScreen();
+        setContentView(screen);
+        showingAds = true;
+        applyLightStatusBar();
+        screen.post(() -> {
+            if (adsBridge == null) {
+                return;
+            }
+            if (maxWidthDp == null) {
+                adsBridge.showBanner(Open4IDAdsBridge.POSITION_BOTTOM);
+                appendLog("ads: banner requested (default full-width adaptive)");
+            } else {
+                adsBridge.showBanner(Open4IDAdsBridge.POSITION_BOTTOM, maxWidthDp);
+                appendLog("ads: centered banner requested (maxWidth=" + maxWidthDp + "dp)");
+            }
+        });
     }
 
     private void onAdsInterstitial() {
-        if (adsGuard()) return;
-        try {
-            interstitial = Open4IDAdsInterstitial.make();
-        } catch (AdsException e) {
-            appendLog("ads: " + e.code + " — " + e.getMessage());
+        if (adsGuard()) {
             return;
         }
-        appendLog("ads: interstitial loading…");
-        try {
-            interstitial.load(this, new Open4IDAdsInterstitial.Callback() {
-                @Override
-                public void onLoaded(@NonNull Open4IDAdsInterstitial ad) {
-                    appendLog("ads: interstitial loaded, presenting");
-                    ad.show(MainActivity.this);
-                }
-
-                @Override
-                public void onError(@NonNull AdsException error) {
-                    appendLog("ads: interstitial " + error.code + " — " + error.getMessage());
-                }
-
-                @Override
-                public void onDismissed() {
-                    appendLog("ads: interstitial dismissed");
-                }
-            });
-        } catch (AdsException e) {
-            appendLog("ads: " + e.code + " — " + e.getMessage());
-        }
+        appendLog("ads: interstitial requested");
+        adsBridge.showInterstitial();
     }
 
     private void onAdsRewarded() {
-        if (adsGuard()) return;
-        try {
-            rewarded = Open4IDAdsRewarded.make();
-        } catch (AdsException e) {
-            appendLog("ads: " + e.code + " — " + e.getMessage());
+        if (adsGuard()) {
             return;
         }
-        appendLog("ads: rewarded loading…");
-        try {
-            rewarded.load(this, new Open4IDAdsRewarded.Callback() {
-                @Override
-                public void onLoaded(@NonNull Open4IDAdsRewarded ad) {
-                    appendLog("ads: rewarded loaded, presenting");
-                    ad.show(MainActivity.this);
-                }
-
-                @Override
-                public void onError(@NonNull AdsException error) {
-                    appendLog("ads: rewarded " + error.code + " — " + error.getMessage());
-                }
-
-                @Override
-                public void onReward(@NonNull String type, int amount) {
-                    appendLog("ads: REWARD earned type=" + type + " amount=" + amount);
-                }
-
-                @Override
-                public void onDismissed() {
-                    appendLog("ads: rewarded dismissed");
-                }
-            });
-        } catch (AdsException e) {
-            appendLog("ads: " + e.code + " — " + e.getMessage());
-        }
+        appendLog("ads: rewarded requested");
+        adsBridge.showRewarded();
     }
 
-    /** Entry points require configure + initialize first; the SDK answers
-     * typed errors, and this guard keeps the log readable. */
+    /** Entry points require configure + initialize first; typed bridge errors
+     * surface through the listener and this guard keeps the log readable. */
     private boolean adsGuard() {
-        if (Open4IDAds.configuration() == null || !adsInitialized) {
+        if (adsBridge == null || !adsBridge.isInitialized()) {
             appendLog("ads: run button 6 (configure + initialize) first");
             return true;
         }
         return false;
     }
 
-    /** Minimal ads screen: a back button and a banner host. Interstitial and
-     * rewarded present full screen over whatever is showing. */
-    private android.view.View buildAdsScreen() {
-        LinearLayout screen = new LinearLayout(this);
-        screen.setOrientation(LinearLayout.VERTICAL);
+    /** Minimal ads screen: a Back button, a hint, and a full-screen
+     * FrameLayout root the bridge adds/removes banners in. */
+    private FrameLayout buildAdsScreen() {
+        FrameLayout root = new FrameLayout(this);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        screen.setPadding(pad, pad, pad, pad);
+        panel.setPadding(pad, pad, pad, pad);
         Button back = new Button(this);
         back.setText("← Back");
         back.setOnClickListener(v -> leaveAds());
-        screen.addView(back, new LinearLayout.LayoutParams(
+        panel.addView(back, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView hint = new TextView(this);
-        hint.setText("Banner host (Portal-configured unit id; Google test app id"
+        hint.setText("Banner root (Portal-configured unit id; Google test app id"
                 + " in the manifest so the sample never serves real ads)");
-        screen.addView(hint);
-        LinearLayout bannerHost = new LinearLayout(this);
-        bannerHost.setId(ADS_BANNER_HOST_ID);
-        bannerHost.setOrientation(LinearLayout.VERTICAL);
-        screen.addView(bannerHost, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(screen);
-        return scroll;
+        panel.addView(hint);
+        root.addView(panel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        adsBannerRoot = root;
+        return root;
     }
 
     private void leaveAds() {
         showingAds = false;
-        banner = null;
-        interstitial = null;
-        rewarded = null;
+        if (adsBridge != null) {
+            adsBridge.hideBanner();
+        }
+        adsBannerRoot = null;
         setContentView(mainView);
         applyLightStatusBar();
         appendLog("ads: back to main panel");
     }
-
-    /** Stable id for the banner host lookup without resources. */
-    private static final int ADS_BANNER_HOST_ID = 0x0ad5ba11;
 }

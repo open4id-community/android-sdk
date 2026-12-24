@@ -1,16 +1,21 @@
-# Open4ID minimal Android sample (headless)
+# Open4ID minimal Android sample (auth bridge)
 
-The smallest possible published-SDK integration: one activity driving
-the headless `Open4IDAuthClient` directly — no login view, no social
-flows, no build tricks. It exercises the launch `appOpen()` analytics
-ping, bootstrap, email register/sign-in, guest sign-in, session
-refresh, sign-out, and the payments surface against the local dev Core
-API.
+The smallest published-SDK integration for the optional auth bridge,
+`com.open4id:open4id-auth-bridge:1.2.0`: one activity with editable publisher
+fields driving `Open4IDAuthBridge` — no custom login view, no social flows, no
+build tricks. It exercises the launch `appOpen()` analytics ping, bootstrap,
+email register/sign-in, guest sign-in, the built-in login dialog, session
+refresh, sign-out, and Play Billing payments against the published Maven
+Central artifacts.
 
-It needs the published SDK (`com.open4id:open4id-sdk:1.2.0` from Maven
-Central, pinned in `app/build.gradle`) — Play Billing 9.x ships inside the
-SDK since 0.6.0: the built-in store owns the sheet, verification, and the
-acknowledge lifecycle, so the example adds no store dependency of its own.
+The bridge owns the host orchestration: it validates and applies the publisher
+configuration (injected by this app, never baked into the bridge), creates the
+built-in Play Billing store before any bootstrap, configures the client, and
+delivers semantic events (`auth.bootstrapSucceeded`, `auth.bootstrapFailed`,
+`auth.stateChanged`, `auth.signedIn`, `auth.signedOut`, `auth.registered`,
+`auth.error`, `payment.result`, `entitlements.changed`) on the main thread.
+It depends only on `com.open4id:open4id-sdk` — no ads SDK, Google Mobile Ads,
+UMP, or Play Services Auth.
 
 ## Prerequisites
 
@@ -30,6 +35,24 @@ acknowledge lifecycle, so the example adds no store dependency of its own.
 > elsewhere (then the package + redirect URI registration in the
 > Portal applies to your new package).
 
+## Build wiring
+
+```gradle
+dependencies {
+    implementation 'com.open4id:open4id-sdk:1.2.0'
+    implementation 'com.open4id:open4id-auth-bridge:1.2.0'
+}
+```
+
+The bridge is constructed with a host-owned `BridgeConfig` (built from the
+editable fields), an `AuthClientProvider` that creates the SDK client, and a
+`BridgeEventListener`. `MainActivity` retains the client from its provider for
+the few raw surfaces the bridge does not wrap (the product catalog, ledger
+purchases list, and Play price resolution); purchases and restores run through
+`bridge.purchaseProduct(...)` and `bridge.restorePurchases(...)`. Changing any
+field releases the old bridge and builds a fresh one because a bridge's
+configuration is immutable.
+
 ## Run
 
 ```sh
@@ -39,16 +62,16 @@ gradle :app:installDebug   # no wrapper is checked in; use system gradle
 
 Click through: **1. Bootstrap** (public discovery, no secrets) →
 **2a. Register** (sends the 24h verification email) or **2b. Sign
-in** / **2c. Continue as guest** → **3. Refresh** (rotates only near
-expiry) → **4. Sign out** (revokes server-side, clears memory). SDK
-failures render as stable error keys (`client.*`, `system.*`).
+in** / **2c. Continue as guest** / **2d. Open login dialog** → **3. Refresh**
+(rotates only near expiry) → **4. Sign out** (revokes server-side, clears
+memory). SDK failures render as stable error keys (`client.*`, `system.*`,
+`bridge.invalid_config`, …), and the semantic bridge events are logged on the
+same console.
 
 ## Payments (Play Billing)
 
-**5. Payments (Play Billing)** opens a self-contained payments screen that
-drives the SDK's built-in Play Billing store
-(`client.playBillingPayments(activity)`) — the same surface
-`sdks/android/sample` shows:
+**5. Payments (Play Billing)** opens a self-contained payments screen backed
+by the bridge-created built-in store:
 
 - The catalog comes from the bootstrap snapshot (`payments().products()`),
   filtered to `google_play` rows — the product ids must exist in the
@@ -56,19 +79,19 @@ drives the SDK's built-in Play Billing store
   (`store().loadProducts()`); rows Play cannot resolve are logged as
   unresolvable (a Buy button would be disabled), a store *error* fails the
   load.
-- **Buy with Play Billing** runs `store().purchase(productId)`: the real
+- **Buy with Play Billing** runs `bridge.purchaseProduct(productId)`: the real
   Play sheet (a license-tester account buys with a test instrument) →
   `verifyTransaction` (one_time/subscription) or `verifyConsumable`
   (consumable, which returns a `transactionRef` receipt instead of
   entitlements) → acknowledge/consume only after Core API accepts the
   proof (otherwise Play auto-refunds after three days). A cancelled sheet
   logs `cancelled`; ask-to-buy logs `pending` — a later restore picks it
-  up.
+  up. Every outcome also arrives as a `payment.result` semantic event.
 - **Restore purchases** and the screen-open restore both call
-  `store().restore()` — the ledger recompute plus the purchases Play
-  reports for the store account (the proof source the store registered on
-  creation, Play's `queryPurchasesAsync` over `INAPP` + `SUBS`). That
-  makes the same call recover purchases after a restart (stored session)
+  `bridge.restorePurchases(interactive)` — the ledger recompute plus the
+  purchases Play reports for the store account (the proof source the store
+  registered on creation, Play's `queryPurchasesAsync` over `INAPP` + `SUBS`).
+  That makes the same call recover purchases after a restart (stored session)
   and after a reinstall (fresh guest; the store proof moves the anonymous
   binding). Restored purchases are acknowledged/consumed only after the
   server accepted every proof.
@@ -79,13 +102,13 @@ drives the SDK's built-in Play Billing store
   which also rides Android Auto Backup), so the same player — guest
   included — and their purchases come back after a relaunch (and, via
   backup, usually after an uninstall/reinstall too). The main screen logs
-  the change (`paid state: …`), and the payments screen shows the live
-  rows.
+  the change from `entitlements.changed`, and the payments screen shows the
+  live rows.
 - **List payment purchases** reads the player's ledger receipts
   (`payments().purchases()`) — how a game learns about consumable
   deliveries and refunds while webhook delivery is not implemented.
-- **Refresh entitlements** re-reads the entitlement snapshot;
-  entitlement changes from any source re-render the bottom panel.
+- **Refresh entitlements** calls `bridge.refreshEntitlements()`; entitlement
+  changes from any source re-render the bottom panel.
 
 The screen's log lines are the same ones the live smoke runbook
 (`docs/tasks/PAYMENT_LIVE_SMOKE_RUNBOOK.md`) asserts, so this example
@@ -93,17 +116,19 @@ doubles as a manual payment harness.
 
 ## Notes
 
-- `appOpen()` fires once per launch in `onCreate` — a fire-and-forget
+- `trackAppOpen()` fires once per launch in `onCreate` — a fire-and-forget
   cold-start ping (never fails, never blocks the startup path) that
   feeds the dashboard's opens/devices with the locally minted
   installation id (`open4id_device` SharedPreferences). Returning from
   the background does not ping: one launch is one open.
-- Sessions live in SDK instance memory only and vanish on process
-  death; pass a `SessionStore` to `setSessionStore()` to persist.
-- The activity registers `client.onAuthStateChanged(...)` so the main app
-  can react to any auth state change (sign-in, sign-out, refresh,
-  deletion).
+- Sessions persist by default in the private `open4id_session`
+  SharedPreferences (and ride Android Auto Backup); pass a custom
+  `SessionStore` in `BridgeConfig`, or `null` for memory-only.
+- Bridge events are logged (`event <name> <payload>`) and mapped to UI/log
+  updates: `auth.stateChanged` logs the signed-in/signed-out state, and
+  `entitlements.changed` logs the paid-state summary and refreshes the
+  payments panel.
 - Social sign-in (Google/GitHub/Apple) is intentionally out of scope
-  here — see `sdks/android/sample` (project dependency) for the full
-  Custom Tab flows, and `../android-sdk-minimal-ui` for the drop-in
-  login view.
+  here — `open4id-auth-bridge` keeps Google Sign-In host-owned through
+  `AuthClientProvider`; see `sdks/android/sample` for a Google provider and
+  `../android-sdk-minimal-ui` for the drop-in login view.

@@ -13,19 +13,41 @@ import android.widget.TextView;
 import com.open4id.sdk.Open4IDAuthClient;
 import com.open4id.sdk.Open4IDPlayBillingStore;
 import com.open4id.sdk.PaymentTypes;
+import com.open4id.sdk.bridge.BridgeConfig;
+import com.open4id.sdk.bridge.BridgeEvent;
+import com.open4id.sdk.bridge.Open4IDAuthBridge;
+
+import java.util.List;
+import java.util.Map;
 
 /**
- * Smallest possible published-SDK integration: the headless
- * {@link Open4IDAuthClient} driven directly (bootstrap, register,
- * sign-in, guest, refresh, sign out, payments). No framework, no view code.
- * The package name plus redirect URI below must be registered for the
- * dev application first (Portal → Applications → Authentication:
- * enable the android platform with this exact package, and register
- * the exact redirect URI) — otherwise bootstrap answers
- * {@code client.bootstrap.invalid}.
+ * Smallest published-SDK integration through the optional
+ * {@link Open4IDAuthBridge}: editable publisher fields, bootstrap, register,
+ * password sign-in, guest, the built-in login dialog, refresh, sign out, and
+ * Play Billing payments. The bridge owns client configuration/lifecycle,
+ * built-in Play Billing store creation before bootstrap, main-thread delivery,
+ * and semantic events ({@code auth.*}, {@code payment.result},
+ * {@code entitlements.changed}); no framework and no custom auth view code.
+ *
+ * <p>The package name plus redirect URI below must be registered for the dev
+ * application first (Portal → Applications → Authentication: enable the
+ * android platform with this exact package, and register the exact redirect
+ * URI) — otherwise bootstrap answers {@code client.bootstrap.invalid}.</p>
+ *
+ * <p>The payments screen's catalog ({@code payments().products()}), ledger
+ * purchases list ({@code payments().purchases()}), and Play price resolution
+ * ({@code store.loadProducts()}) are raw surfaces the bridge does not wrap;
+ * they use the host-owned client created by the
+ * {@link com.open4id.sdk.bridge.AuthClientProvider} passed to the bridge.
+ * Purchases and restores themselves run through the bridge.</p>
  */
 public class MainActivity extends Activity {
-    private final Open4IDAuthClient client = new Open4IDAuthClient();
+    /** Optional bridge: owns client configuration, store creation, and events. */
+    private Open4IDAuthBridge bridge;
+    /** Fingerprint of the editable fields the current bridge was built from. */
+    private String bridgeFingerprint;
+    /** Raw client created by the bridge's provider (for unwrapped surfaces). */
+    private Open4IDAuthClient client;
     private EditText appId;
     private EditText environment;
     private EditText publicKey;
@@ -35,19 +57,13 @@ public class MainActivity extends Activity {
     private EditText password;
     private TextView log;
     private android.view.View mainView;
-    // Listens to auth state changes from any source (sign-in, sign-out,
-    // refresh, deletion).
-    private Runnable authStateListener;
     // Payments screen state (see openPayments).
     private boolean showingPayments = false;
     private android.window.OnBackInvokedCallback backInvokedCallback;
-    /** Detaches the payment screen's entitlement listener on exit. */
-    private Runnable paymentsUnsubscribe;
-    /** Logs paid-state changes on the main screen (launch restore, purchases,
-     *  sign-in/out). App-lifetime like {@link #authStateListener}. */
-    private Runnable entitlementsListener;
-    // The SDK's built-in Play Billing store (created on first open); the
-    // SDK owns the sheet, verification, and the acknowledge lifecycle.
+    /** Renders the payment screen's live entitlement panel while it is open. */
+    private Runnable paymentsRender;
+    // The SDK's built-in Play Billing store, created by the bridge on attach
+    // (this is the same instance: the SDK caches one store per client).
     private Open4IDPlayBillingStore store;
 
     @Override
@@ -72,6 +88,7 @@ public class MainActivity extends Activity {
         button(root, "2a. Register", this::onRegister);
         button(root, "2b. Sign in", this::onSignIn);
         button(root, "2c. Continue as guest", this::onGuest);
+        button(root, "2d. Open login dialog", this::onOpenLoginDialog);
         button(root, "3. Refresh session", this::onRefresh);
         button(root, "4. Sign out", this::onSignOut);
         button(root, "5. Payments (Play Billing)", this::openPayments);
@@ -109,36 +126,17 @@ public class MainActivity extends Activity {
         }
         setContentView(outer);
         applyLightStatusBar();
-        // Listen to auth state changes from any source so the main app
-        // can react (e.g. show game lobby when signed in).
-        authStateListener = client.onAuthStateChanged((session, user) -> {
-            if (session != null) {
-                appendLog("auth state: signed in sub=" + session.userId);
-            } else {
-                appendLog("auth state: signed out");
-            }
-        });
-        // The SDK's launch restore fills paid state once per process after
-        // the first bootstrap (a stored session refreshes the ledger; a
-        // lost session signs in as a guest and restores through the store's
-        // proof source). Log the change so the automatic behavior is
-        // visible on the main screen without opening the payments screen.
-        entitlementsListener = client.entitlements().onChanged(snapshot ->
-                runOnUiThread(() -> appendLog(describePaidState(snapshot))));
-        // App-open analytics: one fire-and-forget cold-start ping per
-        // launch feeds the dashboard's opens/devices (the same automatic
-        // tracking the full sample smoke-tests). It never fails and never
-        // blocks — an uninitialized client and every error resolve
-        // normally — so the startup path stays untouched. Configure first:
-        // the ping is authorized by the public SDK key exactly like
-        // bootstrap, and configure() also replays buffered publisher
-        // events from a previous process.
-        try {
-            configureClient();
-            client.appOpen();
+        // Attach the bridge with the current fields. attach() builds and
+        // configures the client, registers the semantic event sink, and
+        // creates the built-in Play Billing store before any bootstrap.
+        if (ensureBridge() != null) {
+            // App-open analytics: one fire-and-forget cold-start ping per
+            // launch feeds the dashboard's opens/devices. The bridge owns
+            // the client configuration; trackAppOpen() never blocks.
+            bridge.trackAppOpen();
             appendLog("appOpen ping sent (fire-and-forget)");
-        } catch (RuntimeException e) {
-            appendLog("appOpen ping skipped: " + e.getMessage());
+        } else {
+            appendLog("appOpen ping skipped: configuration invalid");
         }
     }
 
@@ -161,21 +159,86 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void configureClient() {
-        client.configure(text(appId), text(environment), text(publicKey),
-                text(endpoint), text(redirectUri), null,
-                getPackageName());
+    /**
+     * Applies the editable fields to the bridge. A started bridge's
+     * configuration is immutable, so changing any field releases the old
+     * bridge and builds a fresh one; the provider captures the raw client it
+     * creates for unwrapped payment surfaces.
+     */
+    private Open4IDAuthBridge ensureBridge() {
+        String fingerprint = text(appId) + "\n" + text(environment) + "\n"
+                + text(publicKey) + "\n" + text(endpoint) + "\n"
+                + text(redirectUri);
+        if (bridge != null && fingerprint.equals(bridgeFingerprint)) {
+            return bridge;
+        }
+        if (bridge != null) {
+            bridge.detach();
+            bridge.release();
+            bridge = null;
+            bridgeFingerprint = null;
+            client = null;
+            store = null;
+            appendLog("configuration changed — bridge reset");
+        }
+        Open4IDAuthBridge created = null;
+        try {
+            BridgeConfig config = BridgeConfig.builder()
+                    .appId(text(appId))
+                    .environment(text(environment))
+                    .publicSdkKey(text(publicKey))
+                    .endpoint(text(endpoint))
+                    .redirectUri(text(redirectUri))
+                    .packageName(getPackageName())
+                    .appName("Open4ID Minimal")
+                    .build();
+            created = new Open4IDAuthBridge(config,
+                    (cfg, activity) -> {
+                        Open4IDAuthClient createdClient = new Open4IDAuthClient(activity);
+                        client = createdClient;
+                        return createdClient;
+                    },
+                    this::onBridgeEvent,
+                    null);
+            created.attach(this);
+            bridge = created;
+            bridgeFingerprint = fingerprint;
+            return bridge;
+        } catch (RuntimeException e) {
+            if (created != null) {
+                created.release();
+            }
+            client = null;
+            store = null;
+            appendLog("configure: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Semantic bridge events → log console, paid-state line, payments UI. */
+    private void onBridgeEvent(BridgeEvent event) {
+        appendLog("event " + event.name + " " + event.payload);
+        if (BridgeEvent.AUTH_STATE_CHANGED.equals(event.name)) {
+            if (Boolean.TRUE.equals(event.getBoolean("authenticated"))) {
+                appendLog("auth state: signed in sub=" + event.getString("user_id"));
+            } else {
+                appendLog("auth state: signed out");
+            }
+        } else if (BridgeEvent.ENTITLEMENTS_CHANGED.equals(event.name)) {
+            appendLog(describePaidState(event));
+            if (paymentsRender != null) {
+                paymentsRender.run();
+            }
+        }
     }
 
     private void onBootstrap() {
-        try {
-            configureClient();
-        } catch (RuntimeException e) {
-            appendLog("configure: " + e.getMessage());
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
             return;
         }
         appendLog("bootstrap…");
-        client.bootstrap().whenComplete((bootstrap, error) -> {
+        current.bootstrap().whenComplete((bootstrap, error) -> {
             if (error != null) {
                 appendLog("bootstrap failed: " + rootMessage(error));
                 return;
@@ -186,14 +249,12 @@ public class MainActivity extends Activity {
     }
 
     private void onRegister() {
-        try {
-            configureClient();
-        } catch (RuntimeException e) {
-            appendLog("configure: " + e.getMessage());
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
             return;
         }
         appendLog("register…");
-        client.register(text(email), text(password)).whenComplete((ignored, error) -> {
+        current.register(text(email), text(password)).whenComplete((ignored, error) -> {
             if (error != null) {
                 appendLog("register failed: " + rootMessage(error));
                 return;
@@ -203,14 +264,12 @@ public class MainActivity extends Activity {
     }
 
     private void onSignIn() {
-        try {
-            configureClient();
-        } catch (RuntimeException e) {
-            appendLog("configure: " + e.getMessage());
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
             return;
         }
         appendLog("sign in…");
-        client.signInWithPassword(text(email), text(password)).whenComplete((session, error) -> {
+        current.signInWithPassword(text(email), text(password)).whenComplete((session, error) -> {
             if (error != null) {
                 appendLog("sign in failed: " + rootMessage(error));
                 return;
@@ -220,14 +279,12 @@ public class MainActivity extends Activity {
     }
 
     private void onGuest() {
-        try {
-            configureClient();
-        } catch (RuntimeException e) {
-            appendLog("configure: " + e.getMessage());
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
             return;
         }
         appendLog("guest sign-in…");
-        client.continueAsGuest().whenComplete((session, error) -> {
+        current.continueAsGuest().whenComplete((session, error) -> {
             if (error != null) {
                 appendLog("guest failed: " + rootMessage(error));
                 return;
@@ -236,9 +293,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void onOpenLoginDialog() {
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
+            return;
+        }
+        appendLog("login dialog…");
+        current.openLoginDialog();
+    }
+
     private void onRefresh() {
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
+            return;
+        }
         appendLog("refresh…");
-        client.refresh().whenComplete((session, error) -> {
+        current.refreshSession().whenComplete((session, error) -> {
             if (error != null) {
                 appendLog("refresh failed: " + rootMessage(error));
                 return;
@@ -248,8 +318,12 @@ public class MainActivity extends Activity {
     }
 
     private void onSignOut() {
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
+            return;
+        }
         appendLog("sign out…");
-        client.signOut().whenComplete((ignored, error) -> {
+        current.signOut().whenComplete((ignored, error) -> {
             if (error != null) {
                 appendLog("sign out failed: " + rootMessage(error));
                 return;
@@ -270,19 +344,12 @@ public class MainActivity extends Activity {
      * the log.
      */
     private void openPayments() {
-        try {
-            configureClient();
-        } catch (RuntimeException e) {
-            appendLog("configure: " + e.getMessage());
+        Open4IDAuthBridge current = ensureBridge();
+        if (current == null) {
             return;
         }
-        if (store == null) {
-            // One call per client: creates the store and registers its
-            // proof source, so restore() is self-sufficient.
-            store = client.playBillingPayments(this);
-        }
         appendLog("payments bootstrap…");
-        client.bootstrap().whenComplete((bootstrap, error) -> {
+        current.bootstrap().whenComplete((bootstrap, error) -> {
             if (error != null) {
                 appendLog("payments bootstrap failed: " + rootMessage(error));
                 return;
@@ -292,6 +359,20 @@ public class MainActivity extends Activity {
     }
 
     private void showPayments() {
+        if (client == null) {
+            appendLog("payments unavailable: bridge not configured");
+            return;
+        }
+        if (store == null) {
+            try {
+                // The bridge already created and cached this client's one
+                // store on attach; this returns the same instance.
+                store = client.playBillingPayments(this);
+            } catch (RuntimeException e) {
+                appendLog("store unavailable: " + rootMessage(e));
+                return;
+            }
+        }
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -323,32 +404,39 @@ public class MainActivity extends Activity {
 
         Button buyBtn = new Button(this);
         buyBtn.setText("Buy with Play Billing");
-        buyBtn.setOnClickListener(v -> store.purchase(text(productId))
-                .whenComplete((outcome, error) -> {
-                    if (error != null) {
-                        appendLog("purchase failed: " + rootMessage(error));
-                        return;
-                    }
-                    if (outcome.isCancelled()) {
-                        appendLog("play purchase cancelled");
-                        return;
-                    }
-                    if (outcome.isPending()) {
-                        appendLog("play purchase pending (ask-to-buy): "
-                                + "a later restore picks it up");
-                        return;
-                    }
-                    appendLog("play purchase ok: " + outcome.productId);
-                    if (outcome.receipt != null) {
-                        appendLog("consumable " + outcome.receipt.state + ": "
-                                + outcome.receipt.transactionRef + " x"
-                                + outcome.receipt.quantity
-                                + " (refunded " + outcome.receipt.refundedQuantity + ")");
-                        return;
-                    }
-                    appendLog("verify ok: " + outcome.entitlements.size()
-                            + " entitlement(s)");
-                }));
+        buyBtn.setOnClickListener(v -> {
+            Open4IDAuthBridge current = bridge;
+            if (current == null) {
+                appendLog("purchase failed: bridge not configured");
+                return;
+            }
+            current.purchaseProduct(text(productId))
+                    .whenComplete((outcome, error) -> {
+                        if (error != null) {
+                            appendLog("purchase failed: " + rootMessage(error));
+                            return;
+                        }
+                        if (outcome.isCancelled()) {
+                            appendLog("play purchase cancelled");
+                            return;
+                        }
+                        if (outcome.isPending()) {
+                            appendLog("play purchase pending (ask-to-buy): "
+                                    + "a later restore picks it up");
+                            return;
+                        }
+                        appendLog("play purchase ok: " + outcome.productId);
+                        if (outcome.receiptState != null) {
+                            appendLog("consumable " + outcome.receiptState + ": "
+                                    + outcome.transactionRef + " x"
+                                    + outcome.quantity
+                                    + " (refunded " + outcome.refundedQuantity + ")");
+                            return;
+                        }
+                        appendLog("verify ok: " + outcome.entitlements.size()
+                                + " entitlement(s)");
+                    });
+        });
         screen.addView(buyBtn);
 
         Button restoreBtn = new Button(this);
@@ -382,14 +470,20 @@ public class MainActivity extends Activity {
 
         Button refreshBtn = new Button(this);
         refreshBtn.setText("Refresh entitlements");
-        refreshBtn.setOnClickListener(v -> client.entitlements().refresh()
-                .whenComplete((snapshot, error) -> {
-                    if (error != null) {
-                        appendLog("entitlements failed: " + rootMessage(error));
-                        return;
-                    }
-                    appendLog("entitlements ok: " + snapshot.entitlements.size());
-                }));
+        refreshBtn.setOnClickListener(v -> {
+            Open4IDAuthBridge current = bridge;
+            if (current == null) {
+                appendLog("entitlements failed: bridge not configured");
+                return;
+            }
+            current.refreshEntitlements().whenComplete((rows, error) -> {
+                if (error != null) {
+                    appendLog("entitlements failed: " + rootMessage(error));
+                    return;
+                }
+                appendLog("entitlements ok: " + rows.size());
+            });
+        });
         screen.addView(refreshBtn);
 
         TextView state = new TextView(this);
@@ -403,8 +497,7 @@ public class MainActivity extends Activity {
 
         Runnable render = () -> state.setText(describeEntitlements());
         render.run();
-        paymentsUnsubscribe = client.entitlements().onChanged(
-                snapshot -> runOnUiThread(render));
+        paymentsRender = render;
 
         Button back = new Button(this);
         back.setText("Back");
@@ -434,8 +527,13 @@ public class MainActivity extends Activity {
      * cancellable step, so there is no cancellation case here (unlike iOS).</p>
      */
     private void restorePurchases(String label, boolean interactive) {
+        Open4IDAuthBridge current = bridge;
+        if (current == null) {
+            appendLog(label + " failed: bridge not configured");
+            return;
+        }
         appendLog(label + ": " + (interactive ? "interactive restore…" : "restore…"));
-        (interactive ? store.restoreInteractive() : store.restore())
+        current.restorePurchases(interactive)
                 .whenComplete((result, error) -> {
                     if (error != null) {
                         appendLog(label + " failed: " + rootMessage(error));
@@ -457,10 +555,7 @@ public class MainActivity extends Activity {
 
     private void leavePayments() {
         showingPayments = false;
-        if (paymentsUnsubscribe != null) {
-            paymentsUnsubscribe.run();
-            paymentsUnsubscribe = null;
-        }
+        paymentsRender = null;
         setContentView(mainView);
     }
 
@@ -488,7 +583,8 @@ public class MainActivity extends Activity {
     }
 
     private String describeEntitlements() {
-        PaymentTypes.EntitlementSnapshot snapshot = client.entitlements().current();
+        PaymentTypes.EntitlementSnapshot snapshot =
+                client != null ? client.entitlements().current() : null;
         if (snapshot == null) {
             return "entitlements: none fetched yet (sign in, then buy or restore)";
         }
@@ -507,21 +603,26 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * One-line paid-state summary for the log: a {@code null} snapshot means
-     * "unknown / cleared" (signed out or not fetched yet) — never "not
-     * purchased".
+     * One-line paid-state summary from the bridge's {@code entitlements.changed}
+     * payload: a cleared snapshot means "signed out / not fetched yet" — never
+     * "not purchased".
      */
-    private String describePaidState(PaymentTypes.EntitlementSnapshot snapshot) {
-        if (snapshot == null) {
+    private static String describePaidState(BridgeEvent event) {
+        if (!Boolean.TRUE.equals(event.getBoolean("authenticated"))) {
             return "paid state: entitlements cleared (signed out)";
         }
-        if (snapshot.entitlements.isEmpty()) {
+        Object rawRows = event.get("rows");
+        if (!(rawRows instanceof List) || ((List<?>) rawRows).isEmpty()) {
             return "paid state: no entitlements (nothing purchased)";
         }
         StringBuilder out = new StringBuilder("paid state:");
-        for (PaymentTypes.Entitlement entitlement : snapshot.entitlements) {
-            out.append(' ').append(entitlement.key)
-                    .append(" = ").append(entitlement.state).append(';');
+        for (Object row : (List<?>) rawRows) {
+            if (!(row instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> values = (Map<?, ?>) row;
+            out.append(' ').append(values.get("key"))
+                    .append(" = ").append(values.get("state")).append(';');
         }
         return out.toString();
     }
@@ -565,21 +666,14 @@ public class MainActivity extends Activity {
                 && android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
         }
-        if (authStateListener != null) {
-            authStateListener.run();
+        paymentsRender = null;
+        if (bridge != null) {
+            bridge.detach();
+            bridge.release();
+            bridge = null;
         }
-        if (paymentsUnsubscribe != null) {
-            paymentsUnsubscribe.run();
-            paymentsUnsubscribe = null;
-        }
-        if (entitlementsListener != null) {
-            entitlementsListener.run();
-            entitlementsListener = null;
-        }
-        if (store != null) {
-            store.end();
-            store = null;
-        }
+        store = null;
+        client = null;
         super.onDestroy();
     }
 

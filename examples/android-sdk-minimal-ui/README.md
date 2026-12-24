@@ -111,5 +111,6 @@ deletion) from any source — headless calls or the login UI/dialog.
   screen (a `fitsSystemWindows` guard keeps the Back button below the
   status bar on edge-to-edge displays); system Back on the config
   screen exits the app as usual.
-- Sessions live in SDK instance memory only and vanish on process
-  death; pass a `SessionStore` to `setSessionStore()` to persist.
+- Sessions persist by default in the private `open4id_session`
+  SharedPreferences (and ride Android Auto Backup); pass a custom
+  `SessionStore` to `setSessionStore()`, or `null` for memory-only.

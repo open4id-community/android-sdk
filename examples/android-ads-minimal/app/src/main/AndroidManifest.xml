@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Minimal headless host: no browser flows, so no deep-link filter. -->
+<!-- Minimal headless host: no browser flows, so no deep-link filter.
+     Cleartext is dev-only (plain-http loopback to the local Core API). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -9,13 +10,15 @@
 
     <application
         android:label="Open4ID Ads Minimal"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.Light">
 
         <!-- Mandatory once the ads SDK artifact is on the classpath: the
              Google Mobile Ads initializer crashes without it. This example
              uses Google's official TEST app id so the sample never serves
              real ads; replace it with your application's AdMob app id from
-             the Portal's Ads tab. -->
+             the Portal's Ads tab (the same value Open4IDAds.configure
+             reads from the bootstrap). -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-3940256099942544~3347511713" />
