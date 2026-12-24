@@ -42,6 +42,11 @@ the ads SDK):
   ordering, retry, duplicate-init guard, consent mapping, privacy form,
   banner replace/remove, interstitial/rewarded callbacks, lifecycle
   re-attach/release, main-thread delivery, and dependency isolation).
+- **Example**: `examples/android-ads-minimal` now drives
+  `Open4IDAdsBridge` for configure/UMP-gated initialize, default and centered
+  320dp banners (`showBanner(position, 320)`), hide banner, interstitial,
+  rewarded, and semantic events, while keeping its direct core auth/payments
+  flows.
 
 ### 0.2.0 (2026-12-23)
 
@@ -109,6 +114,12 @@ Initial release.
   dispatcher); operations never block on SDK futures. Ships in lockstep
   alongside 1.2.0; the existing `open4id-sdk` artifact and its public API
   and dependencies are unchanged.
+- **Examples**: `examples/android-sdk-minimal` now uses
+  `Open4IDAuthBridge` (host `AuthClientProvider`, built-in store, bridge
+  purchases/restores/entitlements/tracking, semantic events) while retaining
+  the raw client it created for catalog/purchases/Play-price surfaces;
+  `examples/android-sdk-minimal-ui` remains the direct raw-SDK reference at
+  `1.2.0`.
 
 ## 1.1.2 (2026-12-05)
 
